@@ -1,0 +1,81 @@
+# ============================
+# Xcode / Swift / iOS
+# ============================
+
+## Build
+build/
+DerivedData/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+## Xcode user state
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.moved-aside
+*.xcscmblueprint
+
+## Playgrounds
+timeline.xctimeline
+playground.xcworkspace
+
+## Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved.lock
+
+## CocoaPods（使用しない予定だが念のため）
+Pods/
+
+## Carthage
+Carthage/Build/
+
+## fastlane
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots/**/*.png
+fastlane/test_output
+
+# ============================
+# Firebase / 秘匿情報
+# ============================
+
+## Firebase設定ファイル（APIキーを含むためリポジトリ公開時は除外。
+## チーム共有が必要になったら暗号化 or プライベート管理に切り替える）
+GoogleService-Info.plist
+
+## サービスアカウント鍵・環境変数
+*serviceAccount*.json
+*.pem
+*.p8
+*.p12
+.env
+.env.*
+
+## Firebase CLI / Emulator
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+functions/node_modules/
+functions/lib/
+
+# ============================
+# macOS / エディタ
+# ============================
+.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+.idea/
+.vscode/
+
+# ============================
+# その他
+# ============================
+*.log
+tmp/
+
+# Claude Code local settings
+.claude/settings.local.json
