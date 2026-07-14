@@ -1,0 +1,56 @@
+rules_version = '2';
+
+// 設計の正: docs/02_data_model.md §4
+// cross-service rules（firestore.get/exists）でFirestore側の可視性判定と一致させる。
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function signedIn() { return request.auth != null; }
+    function isImage() {
+      return request.resource.contentType.matches('image/.*')
+          && request.resource.size < 10 * 1024 * 1024;
+    }
+
+    // 撮影直後の一時アップロード（公開前）。ファイル名は必ず {自分のuid}.jpg
+    match /sessions/{sessionId}/{fileName} {
+      function sessionData() {
+        return firestore.get(/databases/(default)/documents/captureSessions/$(sessionId)).data;
+      }
+      allow write: if signedIn()
+          && fileName == request.auth.uid + '.jpg'
+          && isImage()
+          && request.auth.uid in sessionData().participantUids;
+      allow read: if signedIn()
+          && request.auth.uid in sessionData().participantUids;
+    }
+
+    // 確定した本画像。書き込みはFunctions(Admin)のみ。読み取りはmomentsの可視性と同一
+    match /moments/{momentId}/{fileName} {
+      function momentData() {
+        return firestore.get(/databases/(default)/documents/moments/$(momentId)).data;
+      }
+      function isFollowerOfAnyParticipant() {
+        return firestore.exists(/databases/(default)/documents/users/$(momentData().participants[0])/followers/$(request.auth.uid))
+            || firestore.exists(/databases/(default)/documents/users/$(momentData().participants[1])/followers/$(request.auth.uid));
+      }
+      allow write: if false;
+      allow read: if signedIn() && (
+             request.auth.uid in momentData().participants
+          || (momentData().status == 'published' && (
+                momentData().visibility == 'public'
+             || (momentData().visibility == 'followers' && isFollowerOfAnyParticipant())
+          ))
+      );
+    }
+
+    // アバター
+    match /users/{uid}/{fileName} {
+      allow read: if signedIn();
+      allow write: if signedIn() && request.auth.uid == uid && isImage();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

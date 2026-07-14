@@ -16,7 +16,7 @@
 | 画像保存 | Cloud Storage for Firebase | cross-service rulesでFirestoreの公開範囲と連動 |
 | サーバーロジック | Cloud Functions (2nd gen, TypeScript) | 公開確定 / 招待トークン / RTCトークン / 通知 |
 | プッシュ通知 | FCM（APNsはFCM経由） | ランダム通知は Cloud Scheduler + Functions |
-| Universal Links / AASA | Firebase Hosting | `public/.well-known/apple-app-site-association` |
+| Universal Links / AASA | Firebase Hosting | `public/.well-known/apple-app-site-association`。**MVPは `<project-id>.web.app` ドメインで運用**（決定済み）。独自ドメインは検証後に移行 |
 | 撮影 | AVFoundation（`MomentCapture`） | ローカル高解像度撮影。§3参照 |
 | 課金（後フェーズ） | StoreKit 2 | サーバー検証は App Store Server Notifications + Functions |
 | 広告（後フェーズ） | Google AdMob | ネイティブ広告（フィード内カード） |

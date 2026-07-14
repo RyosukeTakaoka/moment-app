@@ -152,11 +152,13 @@ RTC（LiveKit）の接続状態とは独立に、撮影フローの真実の状�
   //  pending   : 撮影済み・双方承認待ち（当人のみ閲覧可）
   //  published : 公開済み（visibilityに従い閲覧可）
   //  private   : 公開しないが2人のアルバムに保存（当人のみ閲覧可）
+  //  archived  : 全参加者が非表示にした。誰からも見えない（物理削除はしない）
   "visibility": "pair",                   // pair / followers / public
   "approvals": {
     "uidA": { "approved": true,  "visibility": "followers", "at": "<ts>" },
     "uidB": { "approved": false, "visibility": null,        "at": null }
   },
+  "hidden": { "uidA": false, "uidB": false },  // 各自の「自分側非表示」フラグ（§2.6.1）
   "capturedAt": "<timestamp>",
   "publishedAt": null,                    // Functionsが公開確定時に設定
   "createdAt": "<timestamp>"
@@ -173,9 +175,22 @@ RTC（LiveKit）の接続状態とは独立に、撮影フローの真実の状�
    - `status: "published"`、`publishedAt` を設定
    - フィードへファンアウト（§6）
 4. 一定時間（24h）承認が揃わない場合、スケジュールFunctionが `status: "private"` に落とす
-   （= 「投稿されない場合は2人のアルバムへ」の実装）。
-5. 参加者はいつでも自分視点の削除が可能。**どちらか1人でも削除したら全体を削除**
-   （仕様「双方削除可能」の解釈。要確認事項に記載）。
+   （= 「投稿されない場合は2人のアルバムへ」の実装）。【決定済み】
+
+**2.6.1 削除ではなく「自分側の非表示」（決定事項）**
+
+思い出の所有権は双方にあるため、クライアントによる物理削除は行わない。
+
+- 各参加者は `hidden.{自分のuid}` **だけ**を true/false に更新できる（ルールで強制）。
+- 自分が hidden にしたMomentは、自分のフィード・プロフィール・アルバムに表示しない
+  （参加者自身の閲覧はクライアント側フィルタで除外。同時に自分の
+  `users/{uid}/feed/{momentId}` は本人が削除してよい）。
+- 相手側の表示、およびフォロワー/全体への公開状態は**変わらない**
+  （published のまま。片方の非表示は他者の閲覧に影響しない）。
+- **全参加者が hidden にした時点**で、Firestoreトリガ `onMomentHiddenWritten` が
+  `status: "archived"` に変更し、全フォロワーの feed からエントリを削除する。
+  archived は参加者を含む誰のクエリにも出さない（復元・完全削除のポリシーは後フェーズで決定。
+  当面はデータ・画像とも保持する）。
 
 ### 2.7 `users/{uid}/feed/{momentId}`（友達フィード）
 
@@ -249,7 +264,8 @@ match /users/{uid} {
   match /followers/{f}  { allow read: if signedIn(); allow write: if false; }
   match /following/{f}  { allow read: if isMe(uid); allow write: if false; }
   match /friends/{f}    { allow read: if isMe(uid); allow write: if false; }
-  match /feed/{id}      { allow read: if isMe(uid); allow write: if false; }
+  match /feed/{id}      { allow read, delete: if isMe(uid); allow create, update: if false; }
+                          // deleteは「自分側の非表示」時に本人が自分のfeedから消すため
   match /favorites/{id} { allow read, write: if isMe(uid); }
 }
 
@@ -271,15 +287,22 @@ match /moments/{momentId} {
       ));
 
   allow create: if false;                          // 作成はFunctionsのみ
-  allow delete: if isParticipant();                // 片方の削除で全体削除（要確認事項）
+  allow delete: if false;                          // 物理削除は誰もできない（非表示方式。§2.6.1）
 
-  // 更新は「自分のapprovalsだけ」かつ pending 中のみ
-  allow update: if isParticipant()
-      && resource.data.status == "pending"
+  // 参加者ができる更新は次の2種のみ:
+  //   (a) pending中に自分のapprovalsを書く（投稿ボタン）
+  //   (b) いつでも自分のhiddenフラグを書く（自分側の非表示/再表示）
+  allow update: if isParticipant() && (
+      (  resource.data.status == "pending"
       && request.resource.data.diff(resource.data).affectedKeys()
            .hasOnly(["approvals"])
       && request.resource.data.approvals.diff(resource.data.approvals)
-           .affectedKeys().hasOnly([request.auth.uid]);
+           .affectedKeys().hasOnly([request.auth.uid]) )
+   || (  request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(["hidden"])
+      && request.resource.data.hidden.diff(resource.data.hidden)
+           .affectedKeys().hasOnly([request.auth.uid]) )
+  );
 }
 
 // ---- captureSessions ----
@@ -327,6 +350,7 @@ match /followRequests/{id} {
 | `startCountdown` | callable | 全員join確認後 `captureAt = serverTime + 3s` を設定 |
 | `onSessionUploadComplete` | Firestore trigger | uploads全員分完了→`moments`(pending)作成→state=review |
 | `onMomentApprovalWritten` | Firestore trigger | 全員承認→visibility確定→published→ファンアウト |
+| `onMomentHiddenWritten` | Firestore trigger | 全参加者がhidden→`status: "archived"`+全feedから削除 |
 | `expirePendingMoments` | scheduled (1h毎) | 24h未承認のpendingをprivateへ |
 | `issueRTCToken` | callable | セッション参加者にLiveKitルームトークンを発行 |
 | `sendRandomNotifications` | scheduled | 10〜19時のランダム通知（後フェーズ） |

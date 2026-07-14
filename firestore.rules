@@ -1,0 +1,133 @@
+rules_version = '2';
+
+// 設計の正: docs/02_data_model.md §5
+// 変更時は必ず functions/test/rules.test.ts（T-29）を更新して検証すること。
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isMe(uid)  { return signedIn() && request.auth.uid == uid; }
+
+    // ---------- users ----------
+    match /users/{uid} {
+      allow read: if signedIn();
+      // premium / isPro / counters はFunctions（Admin SDK）専用フィールド
+      allow create: if isMe(uid)
+          && !request.resource.data.keys().hasAny(['premium', 'isPro', 'counters']);
+      allow update: if isMe(uid)
+          && !request.resource.data.diff(resource.data)
+                .affectedKeys().hasAny(['premium', 'isPro', 'counters']);
+      allow delete: if false; // 退会はFunctions deleteAccount経由
+
+      // クイック招待: 本人以外は存在も見えない（docs/99 §5）
+      match /quickInvites/{friendUid} {
+        allow read, write: if isMe(uid);
+      }
+      match /followers/{followerUid} {
+        allow read: if signedIn();
+        allow write: if false; // Functionsのみ
+      }
+      match /following/{targetUid} {
+        allow read: if isMe(uid);
+        allow write: if false;
+      }
+      match /friends/{friendUid} {
+        allow read: if isMe(uid);
+        allow write: if false;
+      }
+      match /feed/{feedItemId} {
+        allow read: if isMe(uid);
+        // delete は「自分側の非表示」時に本人が自分のfeedから消すため許可
+        allow delete: if isMe(uid);
+        allow create, update: if false;
+      }
+      match /favorites/{momentId} {
+        allow read, write: if isMe(uid);
+      }
+    }
+
+    // ---------- usernames ----------
+    match /usernames/{handle} {
+      allow read: if signedIn();
+      allow write: if false; // registerHandle(callable)のみ
+    }
+
+    // ---------- followRequests ----------
+    match /followRequests/{requestId} {
+      allow create: if signedIn()
+          && request.resource.data.from == request.auth.uid
+          && request.resource.data.status == 'pending';
+      allow read: if signedIn()
+          && (resource.data.from == request.auth.uid
+           || resource.data.to == request.auth.uid);
+      // 受信者のみ status を変更できる（accepted / declined）
+      allow update: if signedIn()
+          && resource.data.to == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status in ['accepted', 'declined'];
+      allow delete: if signedIn() && resource.data.from == request.auth.uid; // 申請取り下げ
+    }
+
+    // ---------- captureSessions ----------
+    match /captureSessions/{sessionId} {
+      function isSessionParticipant() {
+        return signedIn() && request.auth.uid in resource.data.participantUids;
+      }
+      allow read: if isSessionParticipant();
+      allow create: if signedIn()
+          && request.resource.data.hostUid == request.auth.uid
+          && request.resource.data.state == 'waiting'
+          && request.resource.data.participantUids == [request.auth.uid];
+      // 参加者は state と uploads のみ更新可。captureAt/momentId/participantUids等はFunctionsのみ
+      allow update: if isSessionParticipant()
+          && request.resource.data.diff(resource.data)
+                .affectedKeys().hasOnly(['state', 'uploads']);
+      allow delete: if false; // TTLで自動削除
+    }
+
+    // ---------- invites ----------
+    // 読み書きすべてFunctions経由（createInvite / redeemInvite）。トークン漏えい防止
+    match /invites/{inviteId} {
+      allow read, write: if false;
+    }
+
+    // ---------- moments ----------
+    match /moments/{momentId} {
+      function isParticipant() {
+        return signedIn() && request.auth.uid in resource.data.participants;
+      }
+      // ルールはループ不可のため添字判定（2人Moment前提。グループ対応はdocs/02 §8）
+      function isFollowerOfAnyParticipant() {
+        return exists(/databases/$(database)/documents/users/$(resource.data.participants[0])/followers/$(request.auth.uid))
+            || exists(/databases/$(database)/documents/users/$(resource.data.participants[1])/followers/$(request.auth.uid));
+      }
+
+      allow read: if isParticipant()
+          || (resource.data.status == 'published' && (
+                resource.data.visibility == 'public'
+             || (resource.data.visibility == 'followers' && isFollowerOfAnyParticipant())
+          ));
+
+      allow create: if false; // onSessionUploadComplete(Functions)のみ
+      allow delete: if false; // 物理削除なし。非表示方式（docs/02 §2.6.1）
+
+      // 参加者ができる更新は2種のみ:
+      //  (a) pending中に自分のapprovalsを書く（投稿ボタン）
+      //  (b) いつでも自分のhiddenフラグを書く（自分側の非表示/再表示）
+      allow update: if isParticipant() && (
+          (  resource.data.status == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approvals'])
+          && request.resource.data.approvals.diff(resource.data.approvals)
+                .affectedKeys().hasOnly([request.auth.uid]) )
+       || (  request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hidden'])
+          && request.resource.data.hidden.diff(resource.data.hidden)
+                .affectedKeys().hasOnly([request.auth.uid]) )
+      );
+    }
+
+    // ---------- default deny ----------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

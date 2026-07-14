@@ -1,0 +1,18 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appIDs": ["TEAMID.com.example.moment"],
+        "components": [
+          { "/": "/i/*", "comment": "invite links" },
+          { "/": "/m/*", "comment": "moment share" },
+          { "/": "/u/*", "comment": "profile share" }
+        ]
+      }
+    ]
+  },
+  "appclips": {
+    "apps": ["TEAMID.com.example.moment.Clip"]
+  }
+}
